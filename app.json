@@ -1,0 +1,28 @@
+{
+    "expo": {
+        "name": "ProNegosyo AI",
+        "slug": "pronegosyo-mobile",
+        "version": "0.1.0",
+        "orientation": "default",
+        "scheme": "pronegosyo",
+        "userInterfaceStyle": "light",
+        "splash": {
+            "resizeMode": "contain",
+            "backgroundColor": "#f5f5f4"
+        },
+        "ios": {
+            "supportsTablet": true,
+            "bundleIdentifier": "com.pronegosyo.app"
+        },
+        "android": {
+            "package": "com.pronegosyo.app"
+        },
+        "extra": {
+            "apiBaseUrl": "http://10.0.2.2:8000"
+        },
+        "plugins": [
+            "expo-font",
+            "expo-secure-store"
+        ]
+    }
+}
