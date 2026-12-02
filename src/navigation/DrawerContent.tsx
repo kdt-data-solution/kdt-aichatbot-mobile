@@ -81,7 +81,7 @@ export function DrawerContent(props: DrawerContentComponentProps) {
                             <Feather name="zap" size={18} color={colors.black} />
                         </View>
                         <View style={{ flex: 1, marginLeft: spacing.md }}>
-                            <Text style={styles.brandName}>ProNegosyo</Text>
+                            <Text style={styles.brandName}>NegosyoPro</Text>
                             <Text style={styles.brandSub}>AI Sales OS</Text>
                         </View>
                     </View>
@@ -160,7 +160,7 @@ export function DrawerContent(props: DrawerContentComponentProps) {
                     <Feather name="log-out" size={16} color={colors.text} style={{ marginRight: spacing.sm }} />
                     <Text style={styles.signOutText}>Sign out</Text>
                 </Pressable>
-                <Text style={styles.versionText}>v0.1.0  ·  pronegosyo.ai</Text>
+                <Text style={styles.versionText}>v0.1.0  ·  negosyopro.com</Text>
             </SafeAreaView>
 
             {/* Workspace switcher modal */}

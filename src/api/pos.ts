@@ -8,6 +8,8 @@ export type Product = {
     sku?: string | null;
     price: number;
     stock_quantity?: number;
+    track_stock?: boolean;
+    is_active?: boolean;
     unit?: string | null;
 };
 
@@ -39,17 +41,25 @@ export type CreatedOrder = {
     subtotal: number;
     discount_amount: number;
     amount_paid: number;
-    payment_status: 'unpaid' | 'partial' | 'paid';
+    payment_status: 'unpaid' | 'partial' | 'paid' | 'overpaid';
 };
 
 /** Fetches the product catalog used by the POS tile grid. */
 export async function listProducts(): Promise<Product[]> {
-    const res = await api.get('/api/v1/admin/products', { params: { per_page: 100 } });
-    const body = res.data?.data;
-    if (Array.isArray(body)) return body;
-    if (Array.isArray(body?.products)) return body.products;
-    if (Array.isArray(body?.data)) return body.data;
-    return [];
+    const products: Product[] = [];
+    let page = 1;
+    let lastPage = 1;
+    do {
+        const res = await api.get('/api/v1/admin/products', {
+            params: { per_page: 100, page, status: 'active', sort: 'name', dir: 'asc' },
+        });
+        const body = res.data?.data;
+        const rows = Array.isArray(body) ? body : (body?.products ?? body?.data ?? []);
+        products.push(...rows.filter((p: Product) => p.is_active !== false));
+        lastPage = Number(body?.pagination?.total_pages ?? 1);
+        page += 1;
+    } while (page <= lastPage);
+    return products;
 }
 
 /** Bootstrap call — products, payment methods, profile. We use it for payment methods. */
@@ -74,8 +84,8 @@ export type CreateOrderInput = {
     notes?: string;
 };
 
-export async function createPosOrder(input: CreateOrderInput): Promise<CreatedOrder> {
-    const res = await api.post('/api/v1/admin/pos/orders', input);
+export async function createPosOrder(input: CreateOrderInput, retryKey?: string): Promise<CreatedOrder> {
+    const res = await api.post('/api/v1/admin/pos/orders', input, { headers: retryKey ? { 'Idempotency-Key': retryKey } : {} });
     return res.data?.data;
 }
 
@@ -87,7 +97,24 @@ export type RecordPaymentInput = {
     notes?: string;
 };
 
-export async function recordPayment(orderId: number, input: RecordPaymentInput) {
-    const res = await api.post(`/api/v1/admin/pos/orders/${orderId}/payments`, input);
+export async function recordPayment(orderId: number, input: RecordPaymentInput, retryKey?: string) {
+    const res = await api.post(`/api/v1/admin/pos/orders/${orderId}/payments`, input, { headers: retryKey ? { 'Idempotency-Key': retryKey } : {} });
     return res.data;
 }
+
+export async function cancelPosOrder(orderId: number): Promise<void> {
+    await api.post(`/api/v1/admin/pos/orders/${orderId}/cancel`);
+}
+
+export function checkoutRetryKey(): string {
+    return `mobile-${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
+// Kept by POSScreen when the payment overlay is closed and reopened.
+export type CheckoutAttempt = {
+    key: string;
+    input?: CreateOrderInput;
+    order?: CreatedOrder;
+    paymentKey?: string;
+    paymentInput?: RecordPaymentInput;
+};

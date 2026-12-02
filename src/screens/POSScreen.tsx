@@ -10,7 +10,7 @@
 //
 // Charge → opens the PaymentScreen overlay which creates the order + records
 // the payment via /api/v1/admin/pos/orders + /api/v1/admin/pos/orders/:id/payments.
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
     FlatList,
     Pressable,
@@ -23,7 +23,7 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation, DrawerActions } from '@react-navigation/native';
-import { listProducts, lookupPromo, Product, Promo } from '../api/pos';
+import { listProducts, lookupPromo, Product, Promo, CheckoutAttempt, CreatedOrder, checkoutRetryKey } from '../api/pos';
 import { useResponsive } from '../hooks/useResponsive';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { useToast } from '../components/Toast';
@@ -45,7 +45,7 @@ function formatPeso(n: number) {
 
 /** Classify a product's stock level for badge rendering. */
 function stockLevel(p: Product): 'out' | 'low' | 'ok' | 'untracked' {
-    if (p.stock_quantity == null) return 'untracked';
+    if (p.track_stock === false || p.stock_quantity == null) return 'untracked';
     if (p.stock_quantity <= 0) return 'out';
     if (p.stock_quantity < LOW_STOCK_THRESHOLD) return 'low';
     return 'ok';
@@ -73,6 +73,12 @@ export function POSScreen() {
 
     // Payment overlay
     const [paymentOpen, setPaymentOpen] = useState(false);
+    const checkout = useRef<CheckoutAttempt>({ key: checkoutRetryKey() });
+    function cartLocked() {
+        if (!checkout.current.input) return false;
+        toast.info('Checkout in progress', 'Resume payment to resolve the saved order before changing this cart.');
+        return true;
+    }
 
     async function load() {
         setError(null);
@@ -87,9 +93,12 @@ export function POSScreen() {
         }
     }
 
-    useEffect(() => { setLoaded(false); setCart([]); clearPromo(); load(); }, [user?.active_company_id]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { setLoaded(false); setPaymentOpen(false); checkout.current = { key: checkoutRetryKey() }; setCart([]); clearPromo(); load(); }, [user?.active_company_id]); // eslint-disable-line react-hooks/exhaustive-deps
 
     function addToCart(p: Product) {
+        if (cartLocked() || stockLevel(p) === 'out') return;
+        const quantity = cart.find(l => l.product.id === p.id)?.qty ?? 0;
+        if (p.track_stock && quantity + 1 > Number(p.stock_quantity)) { toast.info('Stock limit reached'); return; }
         haptic.add();
         setCart(prev => {
             const existing = prev.find(l => l.product.id === p.id);
@@ -98,10 +107,14 @@ export function POSScreen() {
         });
     }
     function removeLine(id: number) {
+        if (cartLocked()) return;
         haptic.tap();
         setCart(prev => prev.filter(l => l.product.id !== id));
     }
     function bumpQty(id: number, delta: number) {
+        if (cartLocked()) return;
+        const line = cart.find(l => l.product.id === id);
+        if (line?.product.track_stock && line.qty + delta > Number(line.product.stock_quantity)) { toast.info('Stock limit reached'); return; }
         haptic.tap();
         setCart(prev =>
             prev.map(l => (l.product.id === id ? { ...l, qty: Math.max(0, l.qty + delta) } : l))
@@ -109,6 +122,8 @@ export function POSScreen() {
         );
     }
     function clearCart() {
+        if (cartLocked()) return;
+        checkout.current = { key: checkoutRetryKey() };
         setCart([]);
         clearPromo();
     }
@@ -142,6 +157,7 @@ export function POSScreen() {
     }, [subtotal, appliedPromo]);
 
     async function onApplyPromo() {
+        if (cartLocked()) return;
         const code = promoCode.trim();
         if (!code) return;
         if (subtotal <= 0) { setPromoErr('Add items to the cart first.'); return; }
@@ -160,6 +176,7 @@ export function POSScreen() {
         }
     }
     function clearPromo() {
+        if (cartLocked()) return;
         setAppliedPromo(null);
         setPromoCode('');
         setPromoDiscount(0);
@@ -172,15 +189,14 @@ export function POSScreen() {
         setPaymentOpen(true);
     }
 
-    function onPaymentDone(orderNumber: string) {
+    function onPaymentDone(order: CreatedOrder, paid: boolean) {
         setPaymentOpen(false);
-        const wasTotal = total;
+        checkout.current = { key: checkoutRetryKey() };
         clearCart();
-        toast.success(
-            'Order recorded',
-            `${orderNumber} · ${formatPeso(wasTotal)}`,
-            { action: { label: 'View', onPress: () => navigation.dispatch(DrawerActions.jumpTo('Orders')) } },
-        );
+        load();
+        const opts = { action: { label: 'View', onPress: () => navigation.dispatch(DrawerActions.jumpTo('Orders')) } };
+        if (paid) toast.success('Payment recorded', `${order.order_number} · ${formatPeso(Number(order.total))}`, opts);
+        else toast.info('Unpaid order saved', `${order.order_number} · Payment still due`, opts);
     }
 
     // Decide tile column count. The wider the screen, the more columns.
@@ -202,6 +218,7 @@ export function POSScreen() {
     if (paymentOpen) {
         return (
             <PaymentScreen
+                attempt={checkout.current}
                 items={cart.map(l => ({
                     product_id: l.product.id,
                     quantity: l.qty,
@@ -213,6 +230,11 @@ export function POSScreen() {
                 total={total}
                 promoCode={appliedPromo?.code}
                 onCancel={() => setPaymentOpen(false)}
+                onOrderCancelled={() => {
+                    checkout.current = { key: checkoutRetryKey() };
+                    setPaymentOpen(false);
+                    toast.info('Unpaid order cancelled', 'Your original cart is ready to edit.');
+                }}
                 onDone={onPaymentDone}
             />
         );
@@ -394,9 +416,9 @@ export function POSScreen() {
                 <Text style={styles.totalValue}>{formatPeso(total)}</Text>
             </View>
             <PrimaryButton
-                label={`Charge ${formatPeso(total)}`}
+                label={checkout.current.input ? 'Resume payment' : `Charge ${formatPeso(total)}`}
+                disabled={user?.role === 'viewer' || cart.length === 0}
                 onPress={onChargePressed}
-                disabled={cart.length === 0}
                 style={{ marginTop: spacing.sm }}
             />
         </View>

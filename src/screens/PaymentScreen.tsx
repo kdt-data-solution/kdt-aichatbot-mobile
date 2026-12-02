@@ -7,8 +7,9 @@
 //   - tap Confirm → creates order, records payment, fires onDone
 // File proof upload (screenshot) is intentionally deferred to v2 — adding
 // expo-image-picker is a separate dependency we can wire up later.
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+    Alert,
     KeyboardAvoidingView,
     Platform,
     Pressable,
@@ -20,13 +21,16 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PrimaryButton } from '../components/PrimaryButton';
-import { useToast } from '../components/Toast';
 import { SkeletonChips } from '../components/Skeleton';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
 import { radius, spacing } from '../theme/spacing';
 import {
     bootstrapPos,
+    cancelPosOrder,
+    CheckoutAttempt,
+    CreatedOrder,
+    checkoutRetryKey,
     createPosOrder,
     CreateOrderInput,
     PaymentMethod,
@@ -38,26 +42,32 @@ function formatPeso(n: number) {
 }
 
 type Props = {
+    attempt: CheckoutAttempt;
     items: { product_id: number; quantity: number; unit_price: number; name: string }[];
     subtotal: number;
     discount: number;
     total: number;
     promoCode?: string;
     onCancel: () => void;
-    onDone: (orderNumber: string) => void;
+    onOrderCancelled: () => void;
+    onDone: (order: CreatedOrder, paid: boolean) => void;
 };
 
-export function PaymentScreen({ items, subtotal, discount, total, promoCode, onCancel, onDone }: Props) {
-    const toast = useToast();
+export function PaymentScreen({ attempt, items, subtotal, discount, total, promoCode, onCancel, onOrderCancelled, onDone }: Props) {
     const [methods, setMethods] = useState<PaymentMethod[] | null>(null);
-    const [methodId, setMethodId] = useState<number | null>(null);
+    const [methodId, setMethodId] = useState<number | null>(attempt.paymentInput?.payment_method_id ?? null);
     const [loadErr, setLoadErr] = useState<string | null>(null);
 
-    const [walkinName, setWalkinName] = useState('');
-    const [walkinPhone, setWalkinPhone] = useState('');
-    const [reference, setReference] = useState('');
-    const [notes, setNotes] = useState('');
+    const [walkinName, setWalkinName] = useState(attempt.input?.walkin_name ?? '');
+    const [walkinPhone, setWalkinPhone] = useState(attempt.input?.walkin_phone ?? '');
+    const [reference, setReference] = useState(attempt.paymentInput?.reference ?? '');
+    const [notes, setNotes] = useState(attempt.input?.notes ?? '');
     const [submitting, setSubmitting] = useState(false);
+    const [cancelling, setCancelling] = useState(false);
+    const busy = useRef(false);
+    const [order, setOrder] = useState(attempt.order ?? null);
+    const [paymentErr, setPaymentErr] = useState<string | null>(null);
+    const [uncertain, setUncertain] = useState(!!attempt.paymentInput);
 
     useEffect(() => {
         (async () => {
@@ -65,7 +75,7 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
                 const data = await bootstrapPos();
                 setMethods(data.payment_methods ?? []);
                 // Auto-select the first method to match web behavior.
-                if (data.payment_methods?.length) setMethodId(data.payment_methods[0].id);
+                if (data.payment_methods?.length) setMethodId(attempt.paymentInput?.payment_method_id ?? data.payment_methods[0].id);
             } catch (e: any) {
                 setLoadErr(e?.response?.data?.message || 'Could not load payment methods.');
                 setMethods([]);
@@ -74,43 +84,83 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
     }, []);
 
     const selectedMethod = methods?.find((m) => m.id === methodId) ?? null;
+    const canCancelOrder = !!order && Number(order.amount_paid) === 0 && !['paid', 'overpaid'].includes(order.payment_status);
+
+    function confirmCancelOrder() {
+        if (busy.current || !canCancelOrder) return;
+        Alert.alert(
+            'Cancel unpaid order?',
+            `Cancel ${order.order_number} and return to your editable cart? Recorded or pending payments prevent cancellation.`,
+            [
+                { text: 'Keep order', style: 'cancel' },
+                { text: 'Cancel unpaid order', style: 'destructive', onPress: cancelUnpaidOrder },
+            ],
+        );
+    }
+
+    async function cancelUnpaidOrder() {
+        if (busy.current || !canCancelOrder) return;
+        busy.current = true;
+        setSubmitting(true);
+        setCancelling(true);
+        setPaymentErr(null);
+        try {
+            await cancelPosOrder(order.id);
+            onOrderCancelled();
+        } catch (e: any) {
+            setPaymentErr(e?.response?.data?.error?.message || e?.response?.data?.message || 'Cancellation was not confirmed. Your checkout is retained; try again.');
+        } finally {
+            busy.current = false;
+            setSubmitting(false);
+            setCancelling(false);
+        }
+    }
 
     async function onConfirm() {
-        if (submitting) return;
+        if (busy.current || methods === null || loadErr) return;
+        busy.current = true;
         setSubmitting(true);
+        setPaymentErr(null);
         try {
-            const input: CreateOrderInput = {
+            const input: CreateOrderInput = attempt.input ?? {
                 items: items.map(({ product_id, quantity, unit_price }) => ({ product_id, quantity, unit_price })),
                 walkin_name: walkinName.trim() || undefined,
                 walkin_phone: walkinPhone.trim() || undefined,
                 promo_code: promoCode,
                 notes: notes.trim() || undefined,
             };
-            const order = await createPosOrder(input);
-
-            if (methodId || selectedMethod) {
-                try {
-                    await recordPayment(order.id, {
-                        amount: total,
-                        payment_method_id: methodId ?? undefined,
-                        method: !methodId ? 'Cash' : undefined,
-                        reference: reference.trim() || undefined,
-                        notes: notes.trim() || undefined,
-                    });
-                } catch (e: any) {
-                    // Order succeeded but payment record failed — surface but don't roll back.
-                    toast.error(
-                        'Order created — payment not recorded',
-                        e?.response?.data?.error?.message ||
-                            'You can record this payment manually from the Orders screen.',
-                        { duration: 5000 },
-                    );
-                }
+            attempt.input = input;
+            const savedOrder = attempt.order ?? await createPosOrder(input, attempt.key);
+            attempt.order = savedOrder;
+            setOrder(savedOrder);
+            if (methodId || attempt.paymentInput) {
+                attempt.paymentKey ??= checkoutRetryKey();
+                attempt.paymentInput ??= {
+                    amount: Math.max(0, Number(savedOrder.total) - Number(savedOrder.amount_paid)),
+                    payment_method_id: methodId,
+                    reference: reference.trim() || undefined,
+                    notes: notes.trim() || undefined,
+                };
+                await recordPayment(savedOrder.id, attempt.paymentInput, attempt.paymentKey);
+                onDone(savedOrder, true);
+            } else {
+                onDone(savedOrder, false);
             }
-            onDone(order.order_number);
         } catch (e: any) {
-            toast.error('Could not create order', e?.response?.data?.error?.message || 'Try again.');
+            const message = e?.response?.data?.error?.message || e?.response?.data?.message ||
+                (attempt.order ? 'Payment was not confirmed. Retry this payment to check the same order safely.' : 'Order was not confirmed. Retry to check this same checkout safely.');
+            if (e?.response && e.response.status >= 400 && e.response.status < 500) {
+                attempt.paymentInput = undefined;
+                attempt.paymentKey = undefined;
+                if (!attempt.order) { attempt.input = undefined; attempt.key = checkoutRetryKey(); }
+                setUncertain(false);
+            } else {
+                setUncertain(true);
+            }
+            setPaymentErr(message);
+            // Stay on this order; only a confirmed payment may finish the paid flow.
         } finally {
+            busy.current = false;
             setSubmitting(false);
         }
     }
@@ -123,7 +173,7 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
             >
                 {/* Header */}
                 <View style={styles.head}>
-                    <Pressable onPress={onCancel} hitSlop={12}>
+                    <Pressable onPress={onCancel} disabled={submitting} accessibilityRole="button" hitSlop={12}>
                         <Text style={styles.headBack}>← Back to cart</Text>
                     </Pressable>
                     <Text style={styles.headTitle}>Record payment</Text>
@@ -133,7 +183,8 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
                     {/* Total card */}
                     <View style={styles.totalCard}>
                         <Text style={styles.totalLabel}>Amount due</Text>
-                        <Text style={styles.totalValue}>{formatPeso(total)}</Text>
+                        <Text style={styles.totalValue}>{formatPeso(order ? Number(order.total) - Number(order.amount_paid) : total)}</Text>
+                        {order ? <Text style={styles.totalNote}>{order.order_number} · Saved order</Text> : null}
                         {discount > 0 ? (
                             <Text style={styles.totalNote}>
                                 Subtotal {formatPeso(subtotal)} − discount {formatPeso(discount)}
@@ -163,6 +214,8 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
                     <View style={styles.section}>
                         <Text style={styles.sectionTitle}>Customer (optional)</Text>
                         <TextInput
+                            editable={!attempt.input}
+                            accessibilityLabel="Customer name"
                             value={walkinName}
                             onChangeText={setWalkinName}
                             placeholder="Walk-in name"
@@ -171,6 +224,8 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
                             autoCapitalize="words"
                         />
                         <TextInput
+                            editable={!attempt.input}
+                            accessibilityLabel="Customer phone"
                             value={walkinPhone}
                             onChangeText={setWalkinPhone}
                             placeholder="Phone (optional)"
@@ -187,7 +242,7 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
                             <SkeletonChips count={3} />
                         ) : methods.length === 0 ? (
                             <Text style={styles.muted}>
-                                No payment methods configured. The order will be created as unpaid — record the payment later.
+                                No payment methods configured. Save this order as unpaid, then record payment in web admin.
                                 {loadErr ? `\n${loadErr}` : ''}
                             </Text>
                         ) : (
@@ -197,6 +252,9 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
                                     return (
                                         <Pressable
                                             key={m.id}
+                                            disabled={submitting || uncertain}
+                                            accessibilityRole="radio"
+                                            accessibilityState={{ selected: active }}
                                             onPress={() => setMethodId(m.id)}
                                             style={[styles.methodChip, active && styles.methodChipActive]}
                                         >
@@ -219,6 +277,8 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
                         ) : null}
 
                         <TextInput
+                            editable={!submitting && !uncertain}
+                            accessibilityLabel="Payment reference"
                             value={reference}
                             onChangeText={setReference}
                             placeholder="Reference / trace # (e.g. GCash ref)"
@@ -227,6 +287,8 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
                             autoCapitalize="characters"
                         />
                         <TextInput
+                            editable={!submitting && !uncertain}
+                            accessibilityLabel="Payment notes"
                             value={notes}
                             onChangeText={setNotes}
                             placeholder="Notes (optional)"
@@ -239,12 +301,19 @@ export function PaymentScreen({ items, subtotal, discount, total, promoCode, onC
 
                 {/* Sticky confirm */}
                 <View style={styles.footer}>
+                    {paymentErr ? <Text accessibilityRole="alert" style={{ color: colors.danger, marginBottom: spacing.sm }}>{paymentErr}{order ? ` Order ${order.order_number} is retained for retry.` : ''}</Text> : null}
+                    {uncertain ? <Text style={styles.muted}>Retry with the same details to confirm the previous attempt.</Text> : null}
                     <PrimaryButton
-                        label={submitting ? 'Recording…' : `Confirm ${formatPeso(total)}`}
+                        label={submitting ? (cancelling ? 'Cancelling…' : 'Recording…') : loadErr ? 'Payment methods unavailable' : attempt.paymentInput ? 'Retry payment' : methods?.length === 0 ? 'Save unpaid order' : order ? 'Retry payment' : `Confirm ${formatPeso(total)}`}
                         onPress={onConfirm}
                         loading={submitting}
-                        disabled={items.length === 0}
+                        disabled={items.length === 0 || methods === null || !!loadErr}
                     />
+                    {canCancelOrder ? (
+                        <Pressable accessibilityRole="button" onPress={confirmCancelOrder} disabled={submitting} style={{ paddingVertical: spacing.md, alignItems: 'center' }}>
+                            <Text style={{ ...typography.label, color: colors.danger }}>Cancel unpaid order</Text>
+                        </Pressable>
+                    ) : null}
                 </View>
             </KeyboardAvoidingView>
         </SafeAreaView>

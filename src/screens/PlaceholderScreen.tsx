@@ -3,6 +3,8 @@
 // description, and a small "available on web" hint.
 import React from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { API_BASE_URL } from '../config';
+import { useToast } from '../components/Toast';
 import { Feather } from '@expo/vector-icons';
 import { ScreenContainer } from '../components/ScreenContainer';
 import { typography } from '../theme/typography';
@@ -21,6 +23,7 @@ const ICONS: Record<string, IconName> = {
 };
 
 export function PlaceholderScreen({ route }: any) {
+    const toast = useToast();
     const title: string = route?.params?.title ?? 'Coming soon';
     const desc: string =
         route?.params?.desc ?? 'This module is queued for the next iteration.';
@@ -33,20 +36,22 @@ export function PlaceholderScreen({ route }: any) {
                     <Feather name={icon} size={28} color={colors.lime700} />
                 </View>
                 <View style={styles.eyebrow}>
-                    <Text style={styles.eyebrowText}>COMING SOON</Text>
+                    <Text style={styles.eyebrowText}>AVAILABLE ON WEB</Text>
                 </View>
                 <Text style={styles.title}>{title}</Text>
                 <Text style={styles.desc}>{desc}</Text>
 
                 <View style={styles.checklistCard}>
                     <Text style={styles.checklistTitle}>What's already live</Text>
-                    <Checklist icon="check-circle" text="Backend API is shipped and stable." />
+                    <Checklist icon="check-circle" text="Open the web admin to use this module." />
                     <Checklist icon="check-circle" text="Web admin has the full feature." />
                     <Checklist icon="clock" text="Mobile screen is in the queue." dimmed />
                 </View>
 
                 <Pressable
-                    onPress={() => Linking.openURL('https://pronegosyo.ai')}
+                    accessibilityRole="link"
+                    accessibilityLabel={`Open ${title} in web admin`}
+                    onPress={() => Linking.openURL(`${API_BASE_URL}/admin/${route?.params?.webModule ?? ''}`).catch(() => toast.error('Could not open web admin', 'Try again when your connection is available.'))}
                     style={({ pressed }) => [styles.webBtn, pressed && { opacity: 0.85 }]}
                 >
                     <Feather name="external-link" size={14} color={colors.text} style={{ marginRight: spacing.sm }} />

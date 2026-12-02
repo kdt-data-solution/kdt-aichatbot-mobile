@@ -1,5 +1,5 @@
 // Register / unregister this device's Expo push token with the Laravel
-// backend so order/payment observers can push to it.
+// backend. Delivery is configured separately from device registration.
 import { api } from './client';
 
 export async function registerDeviceToken(token: string, platform: 'ios' | 'android' | 'web', deviceName?: string) {

@@ -4,6 +4,7 @@
 import React, { useState } from 'react';
 import {
     KeyboardAvoidingView,
+    Linking,
     Platform,
     Pressable,
     ScrollView,
@@ -15,6 +16,7 @@ import {
 import { Feather } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PrimaryButton } from '../components/PrimaryButton';
+import { API_BASE_URL } from '../config';
 import { useAuth } from '../auth/AuthContext';
 import { colors } from '../theme/colors';
 import { typography } from '../theme/typography';
@@ -29,6 +31,7 @@ export function LoginScreen() {
     const [error, setError] = useState<string | null>(null);
 
     async function onSubmit() {
+        if (loading) return;
         setError(null);
         setLoading(true);
         try {
@@ -64,7 +67,7 @@ export function LoginScreen() {
                         <View style={styles.brandChip}>
                             <Feather name="zap" size={18} color={colors.black} />
                         </View>
-                        <Text style={styles.brandText}>ProNegosyo AI</Text>
+                        <Text style={styles.brandText}>NegosyoPro AI</Text>
                     </View>
 
                     {/* Eyebrow badges */}
@@ -84,7 +87,7 @@ export function LoginScreen() {
                         That Never Sleeps.
                     </Text>
                     <Text style={styles.subtitle}>
-                        Sign in to your dashboard. POS, Live Selling, and Suki Loyalty all in one place.
+                        Sign in to check sales, take POS payments, and view orders. Open the web admin for Live Selling and Suki Loyalty.
                     </Text>
 
                     {/* Form card */}
@@ -104,6 +107,7 @@ export function LoginScreen() {
                             <Feather name="mail" size={16} color={colors.textFaint} style={styles.fieldIcon} />
                             <TextInput
                                 style={styles.input}
+                                accessibilityLabel="Email"
                                 value={email}
                                 onChangeText={setEmail}
                                 placeholder="you@example.com"
@@ -120,6 +124,7 @@ export function LoginScreen() {
                             <Feather name="lock" size={16} color={colors.textFaint} style={styles.fieldIcon} />
                             <TextInput
                                 style={[styles.input, { paddingRight: 44 }]}
+                                accessibilityLabel="Password"
                                 value={password}
                                 onChangeText={setPassword}
                                 placeholder="Enter your password"
@@ -130,6 +135,8 @@ export function LoginScreen() {
                                 onSubmitEditing={onSubmit}
                             />
                             <Pressable
+                                accessibilityRole="button"
+                                accessibilityLabel={showPassword ? "Hide password" : "Show password"}
                                 onPress={() => setShowPassword(s => !s)}
                                 hitSlop={10}
                                 style={styles.eye}
@@ -145,6 +152,12 @@ export function LoginScreen() {
                             disabled={!email || !password}
                             style={{ marginTop: spacing.lg }}
                         />
+                        <Pressable accessibilityRole="link" onPress={() => Linking.openURL(`${API_BASE_URL}/admin/forgot-password`).catch(() => setError('Could not open password recovery.'))} style={{ paddingVertical: spacing.md, alignItems: 'center' }}>
+                            <Text style={styles.cardSub}>Forgot password?</Text>
+                        </Pressable>
+                        <Pressable accessibilityRole="link" onPress={() => Linking.openURL(`${API_BASE_URL}/register`).catch(() => setError('Could not open registration.'))} style={{ paddingVertical: spacing.sm, alignItems: 'center' }}>
+                            <Text style={styles.cardSub}>Create an account on web</Text>
+                        </Pressable>
                     </View>
 
                     {/* Trust strip */}
@@ -167,7 +180,7 @@ export function LoginScreen() {
                     </View>
 
                     <Text style={styles.footerText}>
-                        pronegosyo.ai  ·  Built in the Philippines
+                        {API_BASE_URL.replace(/^https?:\/\//, '')}  ·  Built in the Philippines
                     </Text>
                 </ScrollView>
             </KeyboardAvoidingView>

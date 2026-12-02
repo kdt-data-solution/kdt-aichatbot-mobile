@@ -6,10 +6,9 @@
 //   2. User signs in → AuthContext calls `registerForPushAsync()`, gets the
 //      device's ExponentPushToken, POSTs it to the backend at
 //      /api/v1/admin/device-tokens.
-//   3. Backend stores it in `device_tokens` for that company.
-//   4. When an order/payment lands, the Order/Payment observer calls
-//      ExpoPushService → Expo Push API → device buzzes.
-//   5. User taps the notification → `addNotificationResponseReceivedListener`
+//   3. Backend stores it in `device_tokens` for the signed-in user.
+//      Push delivery is configured separately; registration sends no messages.
+//   4. User taps a delivered notification → `addNotificationResponseReceivedListener`
 //      hands the payload to our handler which jumps to the right screen.
 import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';

@@ -7,8 +7,8 @@
 //     const { user, activeWorkspace, workspaces, switchWorkspace } = useAuth();
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { setAuthToken } from '../api/client';
-import { login as apiLogin, register as apiRegister, RegisterPayload, verifyToken } from '../api/auth';
-import { registerDeviceToken, unregisterDeviceToken } from '../api/devices';
+import { login as apiLogin, register as apiRegister, RegisterPayload, verifyToken, logout as apiLogout } from '../api/auth';
+import { registerDeviceToken } from '../api/devices';
 import { listWorkspaces, switchWorkspace as apiSwitchWorkspace, Workspace } from '../api/workspaces';
 import { registerForPushAsync, platformLabel, deviceLabel } from '../notifications/push';
 import { saveSession, loadSession, clearSession } from './storage';
@@ -54,6 +54,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
     // Track the Expo push token registered with the backend so we can
     // unregister it precisely on sign-out.
+    const tokenRef = useRef<string | null>(null);
     const pushTokenRef = useRef<string | null>(null);
 
     // Register this device for push notifications. Fire-and-forget — never
@@ -79,6 +80,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                     ...prev,
                     active_company_id,
                     active_company_name: ws.find((w) => w.id === active_company_id)?.name ?? prev.active_company_name,
+                    role: ws.find((w) => w.id === active_company_id)?.role === 'owner' ? 'admin' : (ws.find((w) => w.id === active_company_id)?.role ?? prev.role),
                 }
                 : prev,
             );
@@ -89,27 +91,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // If found, verify it's still valid against the backend.
     useEffect(() => {
         (async () => {
-            const saved = await loadSession();
-            if (saved) {
-                setAuthToken(saved.token);
-                const stillValid = await verifyToken();
-                if (stillValid) {
-                    setUser(saved.user);
-                    setToken(saved.token);
-                    refreshWorkspaces();
-                    registerThisDevice();
-                } else {
-                    setAuthToken(null);
-                    await clearSession();
+            try {
+                const saved = await loadSession();
+                if (saved) {
+                    setAuthToken(saved.token);
+                    const validity = await verifyToken();
+                    if (validity !== 'invalid') {
+                        // A network outage does not revoke a valid cached session.
+                        tokenRef.current = saved.token;
+                        setUser(saved.user);
+                        setToken(saved.token);
+                        refreshWorkspaces();
+                        if (validity === 'valid') registerThisDevice();
+                    } else {
+                        setAuthToken(null);
+                        await clearSession();
+                    }
                 }
+            } finally {
+                setIsLoading(false);
             }
-            setIsLoading(false);
-        })();
+        })().catch(() => { setAuthToken(null); });
     }, []);
 
     async function signIn(email: string, password: string) {
         const res = await apiLogin(email, password);
         const { token: newToken, user: newUser } = res;
+        tokenRef.current = newToken;
         setAuthToken(newToken);
         await saveSession(newToken, newUser);
         setToken(newToken);
@@ -123,6 +131,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     async function signUp(payload: RegisterPayload): Promise<SignUpResult> {
         const res = await apiRegister(payload);
         if (res.token && res.user) {
+            tokenRef.current = res.token;
             setAuthToken(res.token);
             await saveSession(res.token, res.user);
             setToken(res.token);
@@ -138,15 +147,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     async function signOut() {
-        if (pushTokenRef.current) {
-            try { await unregisterDeviceToken(pushTokenRef.current); } catch { /* best-effort */ }
-            pushTokenRef.current = null;
-        }
+        const oldToken = tokenRef.current;
+        const oldPushToken = pushTokenRef.current;
+        tokenRef.current = null;
+        pushTokenRef.current = null;
         setAuthToken(null);
-        await clearSession();
         setToken(null);
         setUser(null);
         setWorkspaces([]);
+        await Promise.allSettled([
+            clearSession(),
+            ...(oldToken ? [apiLogout(oldToken, oldPushToken)] : []),
+        ]);
     }
 
     async function switchWorkspace(workspaceId: number) {
@@ -157,10 +169,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             prev.map((w) => ({ ...w, is_active: w.id === active_company_id })),
         );
         setUser((prev) => prev
-            ? { ...prev, active_company_id, active_company_name: workspace.name }
+            ? { ...prev, active_company_id, active_company_name: workspace.name, role: workspace.role === 'owner' ? 'admin' : workspace.role }
             : prev,
         );
     }
+
+    useEffect(() => {
+        if (token && user) saveSession(token, user).catch(() => {});
+    }, [token, user]);
 
     const activeWorkspace = workspaces.find((w) => w.is_active) ?? null;
 

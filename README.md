@@ -33,18 +33,20 @@ You only do this once on a new computer.
 
 ## 2. Point the app at your Laravel backend
 
-Open `app.json`. Find this line near the bottom:
+The app connects to `https://negosyopro.com` by default. To use a local Laravel server during development, launch Expo with:
 
-```json
-"extra": { "apiBaseUrl": "http://192.168.1.10:8000" }
+```sh
+EXPO_PUBLIC_API_URL=http://192.168.1.10:8000 npx expo start
 ```
 
 Replace `192.168.1.10` with your **computer's LAN IP** (the one your phone can
 reach over Wi-Fi). On Windows run `ipconfig` and look for `IPv4 Address`.
 Make sure your phone and computer are on the **same Wi-Fi network**.
 
-> Why not `localhost`? Your phone has its own `localhost` — your laptop. The
-> phone would try to call itself, fail, and you'd think the app is broken.
+> On a physical phone, `localhost` means the phone itself. Use a reachable LAN address.
+> For an iOS simulator use `http://localhost:8000`; for an Android emulator use
+> `http://10.0.2.2:8000`. Release builds use the HTTPS URL from `app.json` and
+> ignore the development environment override.
 
 ---
 
@@ -83,7 +85,7 @@ mobile/
 ├── babel.config.js               Babel preset for Expo + reanimated.
 ├── assets/                       App icon, splash screen, fonts.
 └── src/
-    ├── config.ts                 Reads apiBaseUrl from app.json.
+    ├── config.ts                 HTTPS API default plus development EXPO_PUBLIC_API_URL override.
     ├── theme/                    Colors, typography (Raleway), spacing.
     ├── api/                      One file per API module:
     │   ├── client.ts             axios instance + setAuthToken().

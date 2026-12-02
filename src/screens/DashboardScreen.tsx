@@ -1,10 +1,10 @@
 // Dashboard — the operator's home screen.
 // Hero black card with greeting + today's revenue, KPI tiles with icons,
 // and a quick-action row that deep-links into POS / Live Selling / Orders.
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { useNavigation, DrawerActions } from '@react-navigation/native';
+import { useFocusEffect, useNavigation, DrawerActions } from '@react-navigation/native';
 import { ScreenContainer } from '../components/ScreenContainer';
 import { Stat } from '../components/Stat';
 import { ScreenHeader } from '../components/ScreenHeader';
@@ -39,22 +39,38 @@ export function DashboardScreen() {
     const [refreshing, setRefreshing] = useState(false);
     const [loaded, setLoaded] = useState(false);
     const [errorMsg, setErrorMsg] = useState<string | null>(null);
+    const requestSequence = useRef(0);
 
-    async function load() {
+    const load = useCallback(async () => {
+        const sequence = ++requestSequence.current;
         setErrorMsg(null);
         setRefreshing(true);
         try {
-            setStats(await getDashboardStats());
+            const result = await getDashboardStats();
+            if (sequence !== requestSequence.current) return;
+            setStats(result);
         } catch (e: any) {
+            if (sequence !== requestSequence.current) return;
             setErrorMsg(e?.response?.data?.error?.message ?? 'Could not load stats.');
         } finally {
-            setRefreshing(false);
-            setLoaded(true);
+            if (sequence === requestSequence.current) {
+                setRefreshing(false);
+                setLoaded(true);
+            }
         }
-    }
+    }, []);
 
-    // Reload on workspace switch so data reflects the active workspace.
-    useEffect(() => { setLoaded(false); load(); }, [user?.active_company_id]);
+    useEffect(() => {
+        requestSequence.current++;
+        setStats({});
+        setLoaded(false);
+        setErrorMsg(null);
+    }, [user?.active_company_id]);
+
+    useFocusEffect(useCallback(() => {
+        load();
+        return () => { requestSequence.current++; };
+    }, [user?.active_company_id, load]));
 
     const firstName = user?.name?.split(' ')[0] || 'there';
 
@@ -67,6 +83,8 @@ export function DashboardScreen() {
 
     return (
         <ScreenContainer
+            alwaysBounceVertical
+            overScrollMode="always"
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={colors.primary} />}
         >
             <ScreenHeader
@@ -173,7 +191,7 @@ export function DashboardScreen() {
 
             <View style={styles.footer}>
                 <Text style={styles.footerText}>
-                    Same data as your web admin. Edits there sync instantly.
+                    Refreshes when you open this screen. Pull down to update.
                 </Text>
             </View>
         </ScreenContainer>

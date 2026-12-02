@@ -1,10 +1,11 @@
 // Recent orders list with filter chips (All / Pending / Paid / Cancelled).
 // Filters happen client-side against the already-loaded list — no extra API
 // roundtrip per chip tap — so switching is instant and works offline.
-import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { api } from '../api/client';
+import { useFocusEffect } from '@react-navigation/native';
+import { getOrders, Order } from '../api/orders';
 import { ScreenContainer } from '../components/ScreenContainer';
 import { ScreenHeader } from '../components/ScreenHeader';
 import { SkeletonRowList } from '../components/Skeleton';
@@ -15,16 +16,6 @@ import { typography } from '../theme/typography';
 import { radius, spacing } from '../theme/spacing';
 
 type IconName = keyof typeof Feather.glyphMap;
-
-type Order = {
-    id: number;
-    order_number: string;
-    customer_name?: string | null;
-    walkin_name?: string | null;
-    total: number | string;
-    status: string;
-    payment_status?: string;
-};
 
 type FilterKey = 'all' | 'pending' | 'paid' | 'cancelled';
 
@@ -41,7 +32,7 @@ function bucketOf(order: Order): FilterKey {
     const ps = (order.payment_status || '').toLowerCase();
     const s  = (order.status || '').toLowerCase();
     if (s === 'cancelled') return 'cancelled';
-    if (ps === 'paid' || s === 'delivered') return 'paid';
+    if (ps === 'paid' || ps === 'overpaid' || (!ps && s === 'delivered')) return 'paid';
     if (ps === 'unpaid' || ps === 'partial' || s === 'pending' || s === 'confirmed' || s === 'processing') return 'pending';
     return 'all';
 }
@@ -54,22 +45,59 @@ export function OrdersScreen() {
     const [loaded, setLoaded] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [filter, setFilter] = useState<FilterKey>('all');
+    const [page, setPage] = useState(0);
+    const [totalPages, setTotalPages] = useState(1);
+    const [totalItems, setTotalItems] = useState(0);
+    const [loadingMore, setLoadingMore] = useState(false);
+    const requestSequence = useRef(0);
 
-    async function load() {
+    async function load(more = false) {
+        if (more && (loadingMore || refreshing || page >= totalPages)) return;
+        const sequence = more ? requestSequence.current : ++requestSequence.current;
         setError(null);
-        setRefreshing(true);
+        if (!more) setLoadingMore(false);
+        more ? setLoadingMore(true) : setRefreshing(true);
         try {
-            const res = await api.get('/api/v1/admin/dashboard/activity');
-            setOrders(res.data?.data?.orders ?? []);
+            const result = await getOrders(more ? page + 1 : 1);
+            if (sequence !== requestSequence.current) return;
+            setOrders((previous) => more
+                ? [...previous, ...result.orders.filter((order) => !previous.some((o) => o.id === order.id))]
+                : result.orders);
+            setPage(result.currentPage);
+            setTotalPages(result.totalPages);
+            setTotalItems(result.totalItems);
         } catch (e: any) {
+            if (sequence !== requestSequence.current) return;
             setError(e?.response?.data?.error?.message ?? 'Could not load orders.');
         } finally {
-            setRefreshing(false);
-            setLoaded(true);
+            if (sequence === requestSequence.current) {
+                setRefreshing(false);
+                setLoadingMore(false);
+                setLoaded(true);
+            }
         }
     }
 
-    useEffect(() => { setLoaded(false); load(); }, [activeCompanyId]);
+    // Focus uses the latest pagination state without reloading on every page change.
+    const loadRef = useRef(load);
+    loadRef.current = load;
+
+    useEffect(() => {
+        requestSequence.current++;
+        setOrders([]);
+        setPage(0);
+        setTotalPages(1);
+        setTotalItems(0);
+        setLoaded(false);
+        setLoadingMore(false);
+        setError(null);
+    }, [activeCompanyId]);
+
+    useFocusEffect(useCallback(() => {
+        loadRef.current();
+        // Discard responses from a screen/workspace that is no longer visible.
+        return () => { requestSequence.current++; };
+    }, [activeCompanyId]));
 
     // Pre-compute counts per filter so chips can show "Pending (3)" badges.
     const counts = useMemo(() => {
@@ -94,8 +122,8 @@ export function OrdersScreen() {
                 eyebrow={
                     loaded
                         ? filter === 'all'
-                            ? `${orders.length} ORDER${orders.length === 1 ? '' : 'S'}`
-                            : `${visible.length} OF ${orders.length} · ${filter.toUpperCase()}`
+                            ? `${orders.length} OF ${totalItems} ORDERS LOADED`
+                            : `${visible.length} OF ${orders.length} LOADED · ${filter.toUpperCase()}`
                         : undefined
                 }
             />
@@ -154,11 +182,19 @@ export function OrdersScreen() {
                 </View>
             ) : (
                 <FlatList
+                    style={{ flex: 1 }}
                     data={visible}
                     keyExtractor={(o) => String(o.id)}
-                    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={load} tintColor={colors.primary} />}
-                    contentContainerStyle={{ gap: spacing.sm, paddingBottom: spacing.xxl }}
+                    alwaysBounceVertical
+                    overScrollMode="always"
+                    refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => load()} tintColor={colors.primary} />}
+                    contentContainerStyle={{ flexGrow: 1, gap: spacing.sm, paddingBottom: spacing.xxl }}
                     ListEmptyComponent={<EmptyState filter={filter} totalLoaded={orders.length} onClear={() => setFilter('all')} />}
+                    ListFooterComponent={page < totalPages ? (
+                        <Pressable onPress={() => load(true)} disabled={loadingMore || refreshing} style={styles.clearBtn}>
+                            {loadingMore ? <ActivityIndicator color={colors.text} /> : <Text style={styles.clearBtnText}>Load more orders</Text>}
+                        </Pressable>
+                    ) : null}
                     renderItem={({ item }) => <OrderRow order={item} />}
                 />
             )}
@@ -211,9 +247,9 @@ function OrderRow({ order }: { order: Order }) {
             </View>
             <View style={{ alignItems: 'flex-end' }}>
                 <Text style={styles.amount}>
-                    ₱{Number(order.total || 0).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                    ₱{order.total.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </Text>
-                <StatusPill status={order.payment_status || order.status} />
+                <StatusPill status={order.status === 'cancelled' ? order.status : (order.payment_status || order.status)} />
             </View>
         </View>
     );
@@ -223,6 +259,7 @@ function StatusPill({ status }: { status: string }) {
     const key = status.toLowerCase();
     const map: Record<string, { bg: string; fg: string; label: string }> = {
         paid:       { bg: colors.lime500, fg: colors.black,   label: 'Paid' },
+        overpaid:   { bg: colors.lime500, fg: colors.black,   label: 'Overpaid' },
         partial:    { bg: colors.lime200, fg: colors.lime900, label: 'Partial' },
         unpaid:     { bg: colors.lime100, fg: colors.lime800, label: 'Unpaid' },
         pending:    { bg: colors.lime100, fg: colors.lime800, label: 'Pending' },

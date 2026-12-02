@@ -24,7 +24,7 @@ export function RootNavigator() {
 
     useEffect(() => {
         const unsubscribe = onNotificationTap((data) => {
-            if (!navRef.isReady()) return;
+            if (!token || !navRef.isReady()) return;
             // Route by notification type. All current types open Orders;
             // when we add more (e.g. inbox messages) extend the switch here.
             switch (data?.type) {
@@ -33,11 +33,11 @@ export function RootNavigator() {
                     navRef.dispatch(DrawerActions.jumpTo('Orders'));
                     break;
                 default:
-                    navRef.dispatch(DrawerActions.jumpTo('Dashboard'));
+                    break;
             }
         });
         return unsubscribe;
-    }, []);
+    }, [token]);
 
     if (isLoading) {
         return (

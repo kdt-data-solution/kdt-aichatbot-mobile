@@ -8,6 +8,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const TOKEN_KEY = 'pn_admin_token';
 const USER_KEY = 'pn_admin_user';
 
+// Keep a delayed profile save from racing with sign-out's credential removal.
+let pendingWrite: Promise<void> = Promise.resolve();
+function writeSession(action: () => Promise<void>): Promise<void> {
+    const operation = pendingWrite.catch(() => {}).then(action);
+    pendingWrite = operation;
+    return operation;
+}
+
 async function setItem(key: string, value: string) {
     if (Platform.OS === 'web') return AsyncStorage.setItem(key, value);
     return SecureStore.setItemAsync(key, value);
@@ -22,10 +30,13 @@ async function deleteItem(key: string) {
 }
 
 export async function saveSession(token: string, user: unknown) {
-    await setItem(TOKEN_KEY, token);
-    await setItem(USER_KEY, JSON.stringify(user));
+    return writeSession(async () => {
+        await setItem(TOKEN_KEY, token);
+        await setItem(USER_KEY, JSON.stringify(user));
+    });
 }
 export async function loadSession(): Promise<{ token: string; user: any } | null> {
+    await pendingWrite.catch(() => {});
     const token = await getItem(TOKEN_KEY);
     const userRaw = await getItem(USER_KEY);
     if (!token) return null;
@@ -36,6 +47,8 @@ export async function loadSession(): Promise<{ token: string; user: any } | null
     }
 }
 export async function clearSession() {
-    await deleteItem(TOKEN_KEY);
-    await deleteItem(USER_KEY);
+    return writeSession(async () => {
+        await deleteItem(TOKEN_KEY);
+        await deleteItem(USER_KEY);
+    });
 }

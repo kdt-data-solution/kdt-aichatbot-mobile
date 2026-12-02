@@ -24,7 +24,7 @@ const Drawer = createDrawerNavigator();
 
 function HeaderMenuButton({ onPress }: { onPress: () => void }) {
     return (
-        <Pressable onPress={onPress} hitSlop={12} style={{ paddingHorizontal: spacing.md }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Open navigation menu" onPress={onPress} hitSlop={12} style={{ paddingHorizontal: spacing.md }}>
             <Feather name="menu" size={22} color={colors.text} />
         </Pressable>
     );
@@ -57,27 +57,27 @@ export function AppDrawer() {
             <Drawer.Screen
                 name="Payments"
                 component={PlaceholderScreen}
-                initialParams={{ title: 'Payments', desc: 'Record GCash, bank, cash with proof attachments.' }}
+                initialParams={{ webModule: 'payments', title: 'Payments', desc: 'Record GCash, bank, cash with proof attachments.' }}
             />
             <Drawer.Screen
                 name="Customers"
                 component={PlaceholderScreen}
-                initialParams={{ title: 'Customers', desc: 'Profiles, lifetime value, order history.' }}
+                initialParams={{ webModule: 'customers', title: 'Customers', desc: 'Profiles, lifetime value, order history.' }}
             />
             <Drawer.Screen
                 name="Inventory"
                 component={PlaceholderScreen}
-                initialParams={{ title: 'Products & Inventory', desc: 'SKUs, stock, costs, low-stock alerts.' }}
+                initialParams={{ webModule: 'products', title: 'Products & Inventory', desc: 'SKUs, stock, costs, low-stock alerts.' }}
             />
             <Drawer.Screen
                 name="Bookings"
                 component={PlaceholderScreen}
-                initialParams={{ title: 'Bookings', desc: 'Service appointments and calendar.' }}
+                initialParams={{ webModule: 'bookings', title: 'Bookings', desc: 'Service appointments and calendar.' }}
             />
             <Drawer.Screen
                 name="Suki"
                 component={PlaceholderScreen}
-                initialParams={{ title: 'Suki Loyalty', desc: 'Stamp cards and rewards.' }}
+                initialParams={{ webModule: 'loyalty', title: 'Suki Loyalty', desc: 'Stamp cards and rewards.' }}
             />
         </Drawer.Navigator>
     );

@@ -9,6 +9,8 @@ export type AuthUser = {
     email: string;
     company_name?: string;
     role?: string;
+    active_company_id?: number;
+    active_company_name?: string;
 };
 
 export type LoginResponse = {
@@ -44,12 +46,21 @@ export async function register(payload: RegisterPayload): Promise<RegisterRespon
     return res.data.data;
 }
 
-/** Verifies a stored token. Returns true if the backend still accepts it. */
-export async function verifyToken(): Promise<boolean> {
+/** Verifies a stored token. Distinguishes rejected credentials from temporary connection failures. */
+export async function verifyToken(): Promise<'valid' | 'invalid' | 'unavailable'> {
     try {
         await api.get('/api/v1/admin/tier');
-        return true;
-    } catch {
-        return false;
+        return 'valid';
+    } catch (e: any) {
+        return [401, 403].includes(e?.response?.status) ? 'invalid' : 'unavailable';
     }
+}
+
+/** Revoke online with a short timeout so offline sign-out still finishes. */
+export async function logout(token: string, pushToken?: string | null): Promise<void> {
+    const config = { timeout: 3000, headers: { Authorization: `Bearer ${token}` } };
+    await Promise.allSettled([
+        ...(pushToken ? [api.delete('/api/v1/admin/device-tokens', { ...config, data: { token: pushToken } })] : []),
+        api.post('/api/v1/admin/auth/logout', {}, config),
+    ]);
 }
